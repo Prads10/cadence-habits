@@ -1,8 +1,9 @@
 // Unified Local Backend Adapter — 100% offline SQLite-free mirror of server.py
+import { buildSyncBundle, getActiveUser, mergeSyncBundle } from './auth.js';
 import { getCorrelationsLocal, getHabitDetailLocal, getOverviewLocal, getTodayLocal } from './local-analytics.js';
 import { exportCsvLocal, exportJsonLocal, importFileLocal, listIntegrationsLocal, syncProviderLocal } from './local-integrations.js';
 import { commitPhraseLocal, parsePhraseLocal } from './local-parser.js';
-import { loadDb, nowUtcIso, saveDb, seedDemoIntoDb } from './local-store.js';
+import { loadDb, nowUtcIso, resetLocalDbCache, saveDb, seedDemoIntoDb } from './local-store.js';
 
 export const localBackend = {
   today: (date) => getTodayLocal(loadDb(), date),
@@ -156,4 +157,12 @@ export const localBackend = {
   },
   exportCsv: () => exportCsvLocal(loadDb()),
   exportJson: () => exportJsonLocal(loadDb()),
+  exportSyncBundle: () => JSON.stringify(buildSyncBundle(loadDb(), getActiveUser()), null, 2),
+  mergeSyncBundle: (bundle) => {
+    const db = loadDb();
+    const res = mergeSyncBundle(db, bundle);
+    saveDb(db);
+    return res;
+  },
+  resetCache: () => resetLocalDbCache(),
 };

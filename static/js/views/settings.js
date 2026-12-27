@@ -1,18 +1,61 @@
-// Settings View — Preferences, Data Management & Backup
+// Settings View — Account, Cross-Device Web Sync, Preferences & Data Management
 import { api } from '../api.js';
+import { getActiveUser, updateAccountMeta } from '../auth.js';
 import { icon } from '../icons.js';
-import { esc, toast } from '../ui.js';
+import { esc, fmtRelTime, toast } from '../ui.js';
 
 export async function renderSettings(root, ctx) {
   const [s, standalone] = await Promise.all([api.settings(), api.isStandalone()]);
+  const user = getActiveUser();
 
   root.innerHTML = `
     <div class="page-header">
       <div>
-        <h1 class="page-title">Settings</h1>
-        <p class="page-subtitle">Personal preferences, data portability, and demo dataset controls</p>
+        <h1 class="page-title">Settings &amp; Account</h1>
+        <p class="page-subtitle">Manage your local account, sync to desktop/web versions, and export backups</p>
       </div>
     </div>
+
+    <!-- Account & Cross-Device Sync -->
+    <section class="card">
+      <div class="card-head">
+        <div style="display:flex;align-items:center;gap:12px;">
+          <div class="account-avatar" style="width:40px;height:40px;font-size:15px;">${esc((user?.name || 'A').slice(0, 1).toUpperCase())}</div>
+          <div>
+            <h2 class="card-title">${esc(user?.name || 'Local Account')}</h2>
+            <p class="card-desc">${esc(user?.email || 'Stored on this device')}${user?.lastSyncedAt ? ` · Last synced ${esc(fmtRelTime(user.lastSyncedAt))}` : ''}</p>
+          </div>
+        </div>
+        <button class="btn btn-sm" id="btn-sign-out">Sign out / Switch account</button>
+      </div>
+
+      <div class="grid-2">
+        <form class="form-stack" id="cloud-sync-form" style="padding:14px;background:var(--surface-alt);border-radius:12px;border:1px solid var(--border);">
+          <div class="kpi-label">Sync to Web / Desktop Cadence Server</div>
+          <p style="margin:0;font-size:12px;color:var(--ink-secondary);line-height:1.45;">
+            Enter your Cadence server URL (e.g. <code>http://192.168.1.10:8787</code> or a future hosted HTTPS web URL) to merge habits &amp; logs across devices with zero duplicates.
+          </p>
+          <input class="input" name="sync_endpoint" value="${esc(user?.syncEndpoint || '')}" placeholder="http://192.168.1.10:8787" />
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+            <button class="btn btn-primary btn-sm" type="submit" id="btn-cloud-sync">${icon('sync', 13)} Sync Now</button>
+            <span id="cloud-sync-status" style="font-size:12px;color:var(--ink-secondary);"></span>
+          </div>
+        </form>
+
+        <div class="form-stack" style="padding:14px;background:var(--surface-alt);border-radius:12px;border:1px solid var(--border);">
+          <div class="kpi-label">Portable Account Sync Bundle</div>
+          <p style="margin:0;font-size:12px;color:var(--ink-secondary);line-height:1.45;">
+            Move or merge your entire account between phone APK and desktop browser without a server. Duplicates are skipped automatically.
+          </p>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn btn-sm" id="btn-export-bundle">${icon('download', 13)} Export Sync Bundle</button>
+            <button class="btn btn-sm" id="btn-import-bundle">${icon('upload', 13)} Merge Bundle</button>
+            <input type="file" id="bundle-file-input" accept=".json" hidden />
+          </div>
+          <span id="bundle-status" style="font-size:12px;color:var(--ink-secondary);"></span>
+        </div>
+      </div>
+    </section>
 
     <div class="grid-2">
       <section class="card">
@@ -20,7 +63,7 @@ export async function renderSettings(root, ctx) {
         <form class="form-stack" id="settings-form">
           <div class="field">
             <label>Display Name</label>
-            <input class="input" name="display_name" value="${esc(s.display_name)}" />
+            <input class="input" name="display_name" value="${esc(s.display_name || user?.name || '')}" />
           </div>
           <div class="field">
             <label>Unit System</label>
@@ -72,6 +115,53 @@ export async function renderSettings(root, ctx) {
     </section>
   `;
 
+  root.querySelector('#btn-sign-out').addEventListener('click', () => {
+    ctx.signOutAndShowLogin?.();
+  });
+
+  root.querySelector('#cloud-sync-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const url = new FormData(e.target).get('sync_endpoint').trim();
+    const st = root.querySelector('#cloud-sync-status');
+    const btn = root.querySelector('#btn-cloud-sync');
+    if (user?.id) updateAccountMeta(user.id, { syncEndpoint: url });
+    btn.disabled = true;
+    st.textContent = 'Syncing…';
+    try {
+      const res = await api.syncWithCloud(url);
+      st.textContent = `Synced! +${res.merged?.logsAdded || 0} logs pulled.`;
+      toast('Account synced with server');
+    } catch (err) {
+      st.textContent = String(err.message || err);
+      toast(String(err.message || err));
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  root.querySelector('#btn-export-bundle').addEventListener('click', async () => {
+    await api.exportSyncBundle();
+    toast('Downloaded sync bundle JSON');
+  });
+
+  const bInput = root.querySelector('#bundle-file-input');
+  root.querySelector('#btn-import-bundle').addEventListener('click', () => bInput.click());
+  bInput.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const st = root.querySelector('#bundle-status');
+    try {
+      const bundle = JSON.parse(await file.text());
+      const res = await api.mergeSyncBundle(bundle);
+      st.textContent = `Merged +${res.habitsAdded || 0} habits, +${res.logsAdded || 0} logs (${res.skipped || 0} dupes skipped).`;
+      toast(st.textContent);
+      renderSettings(root, ctx);
+    } catch (err) {
+      st.textContent = `Invalid bundle: ${err.message}`;
+      toast(st.textContent);
+    }
+  });
+
   root.querySelector('#set-export-csv').addEventListener('click', () => api.exportCsv());
   root.querySelector('#set-export-json').addEventListener('click', () => api.exportJson());
 
@@ -85,6 +175,8 @@ export async function renderSettings(root, ctx) {
       unit_system: fd.get('unit_system'),
       theme,
     });
+    if (user?.id) updateAccountMeta(user.id, { name: fd.get('display_name') });
+    ctx.updateAccountChip?.();
     toast('Preferences saved');
   });
 

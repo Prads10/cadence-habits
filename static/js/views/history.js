@@ -27,7 +27,7 @@ export async function renderHistory(root) {
     </div>
 
     <section class="card">
-      <div class="field-row" style="grid-template-columns:1.8fr 1fr 1fr auto;gap:10px;margin-bottom:14px;">
+      <div class="filter-grid">
         <input class="input" id="hist-q" placeholder="Search phrases, habits, or notes…" value="${esc(state.q)}" />
         <select class="select" id="hist-habit">
           <option value="">All habits</option>

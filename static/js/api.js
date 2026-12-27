@@ -1,5 +1,6 @@
 // Dual-mode API client: automatically uses Python server when reachable,
 // or falls back seamlessly to 100% offline local-backend.js (Capacitor APK / GitHub Pages / file://)
+import { getActiveUser, mergeSyncBundle, pushPullCloudSync, updateAccountMeta } from './auth.js';
 import { localBackend } from './local-backend.js';
 import { downloadTextFile } from './ui.js';
 
@@ -142,4 +143,29 @@ export const api = {
     if (await isServerMode()) { window.location.href = '/api/export/json'; return; }
     downloadTextFile('cadence-backup.json', localBackend.exportJson(), 'application/json;charset=utf-8');
   },
+  exportSyncBundle: async () => {
+    if (await isServerMode()) {
+      const r = await req('/api/cloud/export');
+      downloadTextFile('cadence-sync-bundle.json', JSON.stringify(r, null, 2), 'application/json;charset=utf-8');
+      return;
+    }
+    downloadTextFile('cadence-sync-bundle.json', localBackend.exportSyncBundle(), 'application/json;charset=utf-8');
+  },
+  mergeSyncBundle: async (bundle) => {
+    if (await isServerMode()) {
+      return req('/api/cloud/sync', { method: 'POST', body: JSON.stringify({ email: getActiveUser()?.email || 'desktop@local', bundle }) });
+    }
+    return localBackend.mergeSyncBundle(bundle);
+  },
+  syncWithCloud: async (endpoint) => {
+    const user = getActiveUser();
+    if (!user) throw new Error('Sign in first to sync across devices.');
+    const localBundle = JSON.parse(localBackend.exportSyncBundle());
+    const res = await pushPullCloudSync(endpoint, user, localBundle);
+    let merged = { habitsAdded: 0, logsAdded: 0, skipped: 0 };
+    if (res.bundle) merged = localBackend.mergeSyncBundle(res.bundle);
+    updateAccountMeta(user.id, { syncEndpoint: endpoint, lastSyncedAt: new Date().toISOString() });
+    return { ...res, merged };
+  },
+  resetLocalCache: () => localBackend.resetCache(),
 };

@@ -51,6 +51,23 @@ jobs:
           npx cap add android
           npx cap sync android
 
+      - name: Enable Android microphone & Speech Recognition permissions
+        run: |
+          python3 -c '
+          p = "android/app/src/main/AndroidManifest.xml"
+          txt = open(p, "r", encoding="utf-8").read()
+          if "RECORD_AUDIO" not in txt:
+              perm = """    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+              <queries>
+                  <intent>
+                      <action android:name="android.speech.RecognitionService" />
+                  </intent>
+              </queries>"""
+              txt = txt.replace("<application", perm + "\n    <application", 1)
+              open(p, "w", encoding="utf-8").write(txt)
+          print("Patched AndroidManifest.xml with RECORD_AUDIO + RecognitionService")
+          '
+
       - name: Build Debug APK
         working-directory: android
         run: ./gradlew assembleDebug --no-daemon

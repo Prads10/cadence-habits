@@ -1,7 +1,9 @@
 // Cadence Main App Shell — Router, Keyboard Shortcuts, Theme & Quick Phrase Modal
 import { api } from './api.js';
-import { hydrateIcons } from './icons.js';
+import { getActiveSession, getActiveUser, renderAuthScreen, signOut } from './auth.js';
+import { hydrateIcons, icon } from './icons.js';
 import { closeDrawer, closeModal, openModal, toast } from './ui.js';
+import { listenForPhrase } from './voice.js';
 import { renderAnalytics } from './views/analytics.js';
 import { renderHabits } from './views/habits.js';
 import { renderHistory } from './views/history.js';
@@ -50,11 +52,33 @@ async function navigate(route) {
   }
 }
 
+function updateAccountChip() {
+  const user = getActiveUser();
+  const chip = document.getElementById('sidebar-account');
+  if (!chip) return;
+  if (!user) { chip.hidden = true; return; }
+  chip.hidden = false;
+  document.getElementById('sidebar-avatar').textContent = (user.name || 'A').slice(0, 1).toUpperCase();
+  document.getElementById('sidebar-acc-name').textContent = user.name || 'Account';
+  document.getElementById('sidebar-acc-email').textContent = user.email || 'Local';
+}
+
+function showSignIn() {
+  renderAuthScreen(() => {
+    api.resetLocalCache();
+    updateAccountChip();
+    navigate('today');
+  });
+}
+
 function openQuickLogModal() {
   const body = openModal('Quick Phrase Log', `
     <form class="form-stack" id="ql-form">
-      <input class="input" id="ql-input" style="font-size:16px;padding:12px;" autocomplete="off"
-        placeholder="e.g. drank 500ml water, meditated 10m feeling calm" />
+      <div style="display:flex;gap:8px;align-items:center;">
+        <input class="input" id="ql-input" style="font-size:16px;padding:12px;flex:1;" autocomplete="off"
+          placeholder="e.g. drank 500ml water, meditated 10m" />
+        <button type="button" class="icon-btn" id="ql-voice" title="Speak phrase" aria-label="Voice input">${icon('mic', 18)}</button>
+      </div>
       <div class="phrase-preview" id="ql-preview" style="border-top:none;padding-top:0;margin-top:0;">
         ${renderParsedChips([])}
       </div>
@@ -65,9 +89,10 @@ function openQuickLogModal() {
     </form>`);
   const inp = body.querySelector('#ql-input');
   const prev = body.querySelector('#ql-preview');
+  const vBtn = body.querySelector('#ql-voice');
   let timer;
   inp.focus();
-  inp.addEventListener('input', () => {
+  const refresh = () => {
     clearTimeout(timer);
     const v = inp.value.trim();
     if (!v) { prev.innerHTML = renderParsedChips([]); return; }
@@ -75,6 +100,15 @@ function openQuickLogModal() {
       const r = await api.parse(v);
       prev.innerHTML = renderParsedChips(r.items);
     }, 100);
+  };
+  inp.addEventListener('input', refresh);
+  vBtn.addEventListener('click', () => {
+    listenForPhrase({
+      onStart: () => vBtn.classList.add('recording'),
+      onEnd: () => vBtn.classList.remove('recording'),
+      onResult: (t) => { inp.value = t; refresh(); toast(`Heard: "${t}"`); },
+      onError: (m) => toast(m),
+    });
   });
   body.querySelector('#ql-cancel').onclick = closeModal;
   body.querySelector('#ql-form').addEventListener('submit', async (e) => {
@@ -88,7 +122,7 @@ function openQuickLogModal() {
   });
 }
 
-const ctx = { navigate, setTheme };
+const ctx = { navigate, setTheme, signOutAndShowLogin: () => { signOut(); api.resetLocalCache(); updateAccountChip(); showSignIn(); }, updateAccountChip };
 
 function boot() {
   hydrateIcons(document);
@@ -103,6 +137,13 @@ function boot() {
   });
   document.getElementById('btn-theme-mobile').addEventListener('click', () => {
     setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
+  });
+  document.getElementById('btn-settings-mobile').addEventListener('click', () => navigate('settings'));
+  document.getElementById('btn-sidebar-signout').addEventListener('click', () => {
+    signOut();
+    api.resetLocalCache();
+    updateAccountChip();
+    showSignIn();
   });
   document.getElementById('btn-cmd-palette').addEventListener('click', openQuickLogModal);
 
@@ -145,8 +186,13 @@ function boot() {
     navigator.serviceWorker.register('./sw.js').catch(() => {});
   }
 
+  updateAccountChip();
   const hashRoute = window.location.hash.replace(/^#\/?/, '').split('?')[0];
-  navigate(ROUTES[hashRoute] ? hashRoute : 'today');
+  if (!getActiveSession()) {
+    showSignIn();
+  } else {
+    navigate(ROUTES[hashRoute] ? hashRoute : 'today');
+  }
 }
 
 boot();

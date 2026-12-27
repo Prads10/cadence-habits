@@ -3,6 +3,7 @@ import { api } from '../api.js';
 import { scoreRingSVG } from '../charts.js';
 import { icon } from '../icons.js';
 import { esc, fmtLongDate, fmtRelTime, fmtVal, toast } from '../ui.js';
+import { listenForPhrase } from '../voice.js';
 import { bindLogRowActions, openHabitDrawer, renderLogRow, renderParsedChips } from './shared.js';
 
 const SUGGESTED_PHRASES = [
@@ -30,7 +31,6 @@ export async function renderToday(root, ctx) {
   ]);
 
   const topInsights = (overview.insights || []).slice(0, 3);
-  const voiceSupported = 'SpeechRecognition' in window || 'webkitSpeechRecognition' in window;
 
   root.innerHTML = `
     <div class="page-header">
@@ -55,7 +55,7 @@ export async function renderToday(root, ctx) {
           autocomplete="off"
           placeholder="What did you do? e.g. ran 5km in 28m and drank 500ml water…"
         />
-        ${voiceSupported ? `<button type="button" class="icon-btn" id="btn-voice" title="Speak phrase">${icon('mic', 17)}</button>` : ''}
+        <button type="button" class="icon-btn" id="btn-voice" title="Speak phrase" aria-label="Voice input">${icon('mic', 18)}</button>
         <button class="btn btn-primary btn-lg" type="submit" id="btn-log-submit">Log</button>
       </form>
       <div class="phrase-preview" id="today-phrase-preview">
@@ -214,23 +214,20 @@ export async function renderToday(root, ctx) {
     });
   });
 
-  // Voice input (Web Speech API)
+  // Voice input (Native Android Capacitor plugin + Web Speech API)
   const voiceBtn = root.querySelector('#btn-voice');
   if (voiceBtn) {
-    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     voiceBtn.addEventListener('click', () => {
-      const recog = new SR();
-      recog.lang = 'en-US';
-      recog.interimResults = false;
-      voiceBtn.classList.add('recording');
-      recog.onresult = (ev) => {
-        const text = ev.results[0][0].transcript;
-        input.value = text;
-        refreshPreview();
-      };
-      recog.onerror = () => toast('Voice input unavailable right now');
-      recog.onend = () => voiceBtn.classList.remove('recording');
-      recog.start();
+      listenForPhrase({
+        onStart: () => voiceBtn.classList.add('recording'),
+        onEnd: () => voiceBtn.classList.remove('recording'),
+        onResult: (text) => {
+          input.value = text;
+          refreshPreview();
+          toast(`Heard: "${text}"`);
+        },
+        onError: (msg) => toast(msg),
+      });
     });
   }
 

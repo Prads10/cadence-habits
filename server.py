@@ -54,12 +54,23 @@ class CadenceHandler(BaseHTTPRequestHandler):
         if os.environ.get("CADENCE_QUIET") != "1":
             super().log_message(fmt, *args)
 
+    def _cors(self) -> None:
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Cadence-Key, X-Cadence-Sync-Email")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS")
+
+    def do_OPTIONS(self) -> None:
+        self.send_response(204)
+        self._cors()
+        self.end_headers()
+
     def _send_json(self, payload: Any, status: int = 200) -> None:
         raw = json.dumps(payload, default=str).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(raw)))
         self.send_header("Cache-Control", "no-store")
+        self._cors()
         self.end_headers()
         self.wfile.write(raw)
 
@@ -220,6 +231,21 @@ class CadenceHandler(BaseHTTPRequestHandler):
                     self._send_text(export_json(conn), "application/json; charset=utf-8", "cadence-backup.json")
                     return
 
+                if path == "/api/cloud/export":
+                    habits = [dict(r) for r in conn.execute("SELECT * FROM habits WHERE archived = 0 ORDER BY id").fetchall()]
+                    hmap = {h["id"]: h["slug"] for h in habits}
+                    for h in habits:
+                        h["synonyms"] = json.loads(h.pop("synonyms_json", "[]") or "[]")
+                    logs = []
+                    for r in conn.execute("SELECT * FROM logs ORDER BY logged_at DESC").fetchall():
+                        d = dict(r)
+                        d["tags"] = json.loads(d.pop("tags_json", "[]") or "[]")
+                        d["meta"] = json.loads(d.pop("meta_json", "{}") or "{}")
+                        d["habit_slug"] = hmap.get(d["habit_id"], "custom")
+                        logs.append(d)
+                    self._send_json({"app": "Cadence", "format": "cadence-sync-v1", "exported_at": now_utc_iso(), "habits": habits, "logs": logs})
+                    return
+
                 if path == "/api/settings":
                     self._send_json({
                         "display_name": get_setting(conn, "display_name", "Athlete"),
@@ -352,6 +378,71 @@ class CadenceHandler(BaseHTTPRequestHandler):
                     cnt = seed_demo_data(conn, days=120)
                     set_setting(conn, "demo_seeded", "1")
                     self._send_json({"ok": True, "inserted": cnt})
+                    return
+
+                if path == "/api/cloud/sync":
+                    bundle = body.get("bundle") if isinstance(body.get("bundle"), dict) else {}
+                    in_habits = bundle.get("habits") if isinstance(bundle.get("habits"), list) else []
+                    in_logs = bundle.get("logs") if isinstance(bundle.get("logs"), list) else []
+                    existing_h = {r["slug"]: int(r["id"]) for r in conn.execute("SELECT id, slug FROM habits").fetchall()}
+                    habits_added = 0
+                    in_id_to_slug = {}
+                    ts = now_utc_iso()
+                    for ih in in_habits:
+                        slug = str(ih.get("slug") or "").strip()
+                        if not slug:
+                            continue
+                        if ih.get("id") is not None:
+                            in_id_to_slug[ih["id"]] = slug
+                        if slug not in existing_h:
+                            syns = ih.get("synonyms") if isinstance(ih.get("synonyms"), list) else [slug.replace("_", " ")]
+                            cur = conn.execute(
+                                "INSERT INTO habits (slug, name, category, icon, color, unit, target_value, target_period, frequency_per_week, kind, synonyms_json, archived, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                                (slug, ih.get("name") or slug.title(), ih.get("category") or "Custom", ih.get("icon") or "sparkles", ih.get("color") or "#1F7A5C", ih.get("unit") or "times", float(ih.get("target_value") or 1), ih.get("target_period") or "daily", int(ih.get("frequency_per_week") or 7), ih.get("kind") or "positive", json.dumps(syns), 0, ts),
+                            )
+                            existing_h[slug] = int(cur.lastrowid)
+                            habits_added += 1
+                    existing_sigs = set()
+                    for r in conn.execute("SELECT l.source, l.external_id, l.logged_at, l.value, l.unit, h.slug FROM logs l JOIN habits h ON h.id = l.habit_id").fetchall():
+                        if r["external_id"]:
+                            existing_sigs.add(f"ext:{r['source']}:{r['external_id']}")
+                        else:
+                            existing_sigs.add(f"sig:{r['slug']}|{r['logged_at']}|{round(float(r['value']),2)}|{r['unit']}")
+                    logs_added = 0
+                    skipped = 0
+                    for il in in_logs:
+                        slug = str(il.get("habit_slug") or in_id_to_slug.get(il.get("habit_id")) or "custom")
+                        hid = existing_h.get(slug)
+                        if not hid:
+                            continue
+                        ext_id = il.get("external_id")
+                        src = str(il.get("source") or "manual")
+                        val = round(float(il.get("value") or 1), 2)
+                        unit = str(il.get("unit") or "times")
+                        la = str(il.get("logged_at") or "")
+                        sig = f"ext:{src}:{ext_id}" if ext_id else f"sig:{slug}|{la}|{val}|{unit}"
+                        if sig in existing_sigs:
+                            skipped += 1
+                            continue
+                        existing_sigs.add(sig)
+                        conn.execute(
+                            "INSERT OR IGNORE INTO logs (habit_id, raw_phrase, value, unit, duration_min, distance_km, calories, avg_hr, hrv_ms, elevation_m, rpe, mood, energy, notes, tags_json, logged_at, logged_date, source, external_id, meta_json, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                            (hid, str(il.get("raw_phrase") or ""), val, unit, il.get("duration_min"), il.get("distance_km"), il.get("calories"), il.get("avg_hr"), il.get("hrv_ms"), il.get("elevation_m"), il.get("rpe"), il.get("mood"), il.get("energy"), str(il.get("notes") or ""), json.dumps(il.get("tags") or []), la, str(il.get("logged_date") or la[:10]), src, ext_id, json.dumps(il.get("meta") or {}), ts),
+                        )
+                        logs_added += 1
+                    # Return canonical merged bundle
+                    out_habits = [dict(r) for r in conn.execute("SELECT * FROM habits WHERE archived = 0 ORDER BY id").fetchall()]
+                    hmap = {h["id"]: h["slug"] for h in out_habits}
+                    for h in out_habits:
+                        h["synonyms"] = json.loads(h.pop("synonyms_json", "[]") or "[]")
+                    out_logs = []
+                    for r in conn.execute("SELECT * FROM logs ORDER BY logged_at DESC").fetchall():
+                        d = dict(r)
+                        d["tags"] = json.loads(d.pop("tags_json", "[]") or "[]")
+                        d["meta"] = json.loads(d.pop("meta_json", "{}") or "{}")
+                        d["habit_slug"] = hmap.get(d["habit_id"], "custom")
+                        out_logs.append(d)
+                    self._send_json({"ok": True, "habitsAdded": habits_added, "logsAdded": logs_added, "skipped": skipped, "bundle": {"app": "Cadence", "format": "cadence-sync-v1", "exported_at": ts, "habits": out_habits, "logs": out_logs}})
                     return
 
             self._send_json({"error": "Not found"}, 404)

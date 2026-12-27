@@ -1,6 +1,5 @@
-// Standalone localStorage database & coherent 120-day demo dataset
-
-const STORE_KEY = 'cadence_standalone_db_v1';
+// Standalone localStorage database (per-account isolated) & coherent 120-day demo dataset
+import { getActiveSession, getStorageKeyForActiveSession } from './auth.js';
 
 export function nowUtcIso() {
   return new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
@@ -69,6 +68,12 @@ function randKey() {
 }
 
 let memoryCache = null;
+let memoryKey = null;
+
+export function resetLocalDbCache() {
+  memoryCache = null;
+  memoryKey = null;
+}
 
 export function createEmptyDb() {
   const ts = nowUtcIso();
@@ -301,25 +306,33 @@ export function seedDemoIntoDb(db, days = 120) {
 }
 
 export function loadDb() {
-  if (memoryCache) return memoryCache;
+  const key = getStorageKeyForActiveSession();
+  if (memoryCache && memoryKey === key) return memoryCache;
   try {
-    const raw = localStorage.getItem(STORE_KEY);
+    const raw = localStorage.getItem(key);
     if (raw) {
       memoryCache = JSON.parse(raw);
+      memoryKey = key;
       return memoryCache;
     }
   } catch {}
   const db = createEmptyDb();
-  seedDemoIntoDb(db, 120);
+  const sess = getActiveSession();
+  // Guest/legacy keeps demo data on first launch; new accounts honor their checkbox
+  const shouldSeed = !sess || sess.mode === 'guest' || sess.seedDemo === true;
+  if (shouldSeed) seedDemoIntoDb(db, 120);
   memoryCache = db;
+  memoryKey = key;
   saveDb(db);
   return db;
 }
 
 export function saveDb(db) {
+  const key = getStorageKeyForActiveSession();
   memoryCache = db;
+  memoryKey = key;
   try {
-    localStorage.setItem(STORE_KEY, JSON.stringify(db));
+    localStorage.setItem(key, JSON.stringify(db));
   } catch (e) {
     console.warn('localStorage save warning:', e);
   }

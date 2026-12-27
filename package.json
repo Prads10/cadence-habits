@@ -1,14 +1,15 @@
 {
   "name": "cadence-habit-tracker",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
-  "description": "Cadence — Simple phrase habit tracker with deep analytics & fitness sync (offline-ready Android APK wrapper via Capacitor).",
+  "description": "Cadence — Simple phrase habit tracker with deep analytics, native voice input & cross-device account sync.",
   "scripts": {
     "cap:add:android": "npx cap add android",
     "cap:sync": "npx cap sync android",
     "cap:open:android": "npx cap open android"
   },
   "dependencies": {
+    "@capacitor-community/speech-recognition": "^6.0.0",
     "@capacitor/android": "^6.1.2",
     "@capacitor/core": "^6.1.2"
   },

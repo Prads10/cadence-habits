@@ -213,7 +213,7 @@ export async function renderSync(root) {
             <p class="card-desc">Route external app workout names to specific Cadence habits</p>
           </div>
         </div>
-        <form class="field-row" id="mapping-form" style="grid-template-columns:1fr 1fr 1fr auto;gap:8px;margin-bottom:12px;">
+        <form class="mapping-grid" id="mapping-form">
           <select class="select" name="provider_id">
             ${integrations.filter((i) => i.id !== 'webhook').map((i) => `<option value="${esc(i.id)}">${esc(i.name)}</option>`).join('')}
           </select>
