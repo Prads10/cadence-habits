@@ -68,6 +68,7 @@ jobs:
       - name: Publish public GitHub Release for direct APK downloads
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           if gh release view beta-latest >/dev/null 2>&1; then
             gh release upload beta-latest cadence-debug.apk --clobber
