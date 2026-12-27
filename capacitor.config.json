@@ -1,0 +1,16 @@
+{
+  "appId": "app.cadence.habits",
+  "appName": "Cadence",
+  "webDir": "static",
+  "bundledWebRuntime": false,
+  "android": {
+    "allowMixedContent": true,
+    "backgroundColor": "#F6F5F0"
+  },
+  "plugins": {
+    "SplashScreen": {
+      "launchAutoHide": true,
+      "backgroundColor": "#1F7A5C"
+    }
+  }
+}

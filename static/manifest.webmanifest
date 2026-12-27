@@ -1,0 +1,17 @@
+{
+  "name": "Cadence — Habit & Fitness Intelligence",
+  "short_name": "Cadence",
+  "description": "Log habits using simple phrases, uncover deep analytics, and sync with fitness apps and wearables.",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#F6F5F0",
+  "theme_color": "#1F7A5C",
+  "icons": [
+    {
+      "src": "./icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
