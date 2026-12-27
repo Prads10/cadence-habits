@@ -1,9 +1,18 @@
-name: Build Android APK
+name: Build APK, Release & Deploy Web
 
 on:
   push:
     branches: [ main, master ]
   workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages-and-release
+  cancel-in-progress: false
 
 jobs:
   build-apk:
@@ -49,3 +58,45 @@ jobs:
           name: cadence-android-apk
           path: cadence-debug.apk
           retention-days: 30
+
+      - name: Publish public GitHub Release for direct APK downloads
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view beta-latest >/dev/null 2>&1; then
+            gh release upload beta-latest cadence-debug.apk --clobber
+          else
+            gh release create beta-latest cadence-debug.apk \
+              --title "Cadence Beta (Latest)" \
+              --notes "Direct Android APK for testing. No GitHub login needed. On Android, tap to install and allow 'Install unknown apps' when prompted. For iPhone/desktop, use the GitHub Pages link." \
+              --latest
+          fi
+
+  deploy-pages:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Prepare standalone web bundle
+        run: |
+          mkdir -p _site
+          cp -r static/* _site/
+          sed -i 's|<head>|<head><script>window.__CADENCE_STANDALONE__ = true;</script>|' _site/index.html
+          touch _site/.nojekyll
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
